@@ -246,6 +246,7 @@ mod tests {
     use super::*;
     use crate::app::Config;
     use fx_core::Timeframe;
+    use fx_core::sim::SimConfig;
     use fx_feed::Store;
 
     fn test_app() -> App {
@@ -260,6 +261,7 @@ mod tests {
             ollama_model: String::new(),
             update_repo: "o/r".into(),
             app_version: "0.1.0".into(),
+            profile: SimConfig::default(),
         };
         App::with_store(cfg, Store::memory().unwrap()).unwrap()
     }

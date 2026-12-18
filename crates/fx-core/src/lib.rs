@@ -3,6 +3,7 @@
 
 pub mod backtest;
 pub mod detect;
+pub mod profile;
 pub mod risk;
 pub mod sim;
 pub mod stats;

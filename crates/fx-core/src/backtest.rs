@@ -205,3 +205,54 @@ pub fn describe(r: &Report) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::DEFAULT_PROFILE_NAME;
+
+    const DEFAULT_REPORT_FNV: u64 = 0x57fd_594b_8169_5374;
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    fn series(n: usize, seed: u64) -> Vec<Candle> {
+        let mut x = seed;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 2_000) as f64 / 1_000.0 - 1.0
+        };
+        let mut price = 1.1;
+        (0..n)
+            .map(|i| {
+                let open = price;
+                price += next() * 0.002;
+                let close = price;
+                Candle {
+                    ts: i as i64 * 3_600,
+                    open,
+                    high: open.max(close) + (next().abs() * 0.0008),
+                    low: open.min(close) - (next().abs() * 0.0008),
+                    close,
+                }
+            })
+            .collect()
+    }
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(FNV_OFFSET, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)
+        })
+    }
+
+    #[test]
+    fn default_profile_reproduces_the_existing_backtest_result() {
+        let cfg = BacktestConfig::default();
+        assert_eq!(cfg.sim.profile_name, DEFAULT_PROFILE_NAME);
+        let report = run("EURUSD", &series(1500, 42), &cfg).unwrap();
+        assert_eq!(report.trades.len(), 108);
+        let json = serde_json::to_string(&report).unwrap();
+        assert_eq!(fnv1a(json.as_bytes()), DEFAULT_REPORT_FNV);
+    }
+}
