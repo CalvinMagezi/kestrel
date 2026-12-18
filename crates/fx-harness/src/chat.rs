@@ -265,8 +265,11 @@ async fn backtest(app: &App, arg: &str) -> Reply {
         Ok(c) if !c.is_empty() => c,
         _ => return plain(format!("No stored candles for {pair}. Try refresh first.")),
     };
-    let result =
-        tokio::task::spawn_blocking(move || run(&pair, &candles, &BacktestConfig::default())).await;
+    let backtest_cfg = BacktestConfig {
+        sim: app.cfg.profile.clone(),
+        ..BacktestConfig::default()
+    };
+    let result = tokio::task::spawn_blocking(move || run(&pair, &candles, &backtest_cfg)).await;
     match result {
         Ok(Ok(report)) => Reply {
             text: format!("{}\n{BACKTEST_NOTE}", describe(&report)),

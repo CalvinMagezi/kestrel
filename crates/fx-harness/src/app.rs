@@ -40,6 +40,8 @@ pub struct Config {
     pub update_repo: String,
     /// The installed version, so the update check knows what counts as newer.
     pub app_version: String,
+    /// Named cost profile shared by the live paper loop and the backtester.
+    pub profile: SimConfig,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,10 +84,6 @@ fn new_driver() -> Driver {
     Driver::new(StrategyConfig::default(), RiskConfig::default())
 }
 
-fn new_account() -> Sim {
-    Sim::new(SimConfig::default(), START_EQUITY)
-}
-
 pub fn open_store(data_dir: &str) -> Result<Store> {
     Store::open(&format!("{data_dir}/fx.db"))
 }
@@ -104,10 +102,12 @@ impl App {
                 pairs.insert(p.clone(), st);
             }
         }
-        let account = store
+        let profile = cfg.profile.clone();
+        let mut account = store
             .get("account")?
             .and_then(|j| serde_json::from_str::<Sim>(&j).ok())
-            .unwrap_or_else(new_account);
+            .unwrap_or_else(|| Sim::new(profile.clone(), START_EQUITY));
+        account.cfg = profile;
         let risk = store
             .get("risk")?
             .and_then(|j| serde_json::from_str::<RiskConfig>(&j).ok())
@@ -254,7 +254,7 @@ impl App {
         if let Ok(mut pairs) = self.pairs.lock()
             && let Ok(mut acct) = self.account.lock()
         {
-            *acct = Sim::new(SimConfig::default(), equity);
+            *acct = Sim::new(self.cfg.profile.clone(), equity);
             for st in pairs.values_mut() {
                 st.driver.reset_pending();
             }
@@ -443,7 +443,70 @@ pub async fn scheduler(app: std::sync::Arc<App>) {
 
 #[cfg(test)]
 mod tests {
-    use super::civil_date;
+    use super::*;
+    use crate::app::civil_date;
+    use fx_core::backtest::{BacktestConfig, run};
+    use fx_core::profile::parse_profiles_json;
+    use fx_feed::Store;
+
+    const SAMPLE_PROFILES: &str = r#"{
+        "profiles": {
+            "broker_sample": {
+                "slippage_pips": 0.45,
+                "swap_enabled": true,
+                "pairs": {
+                    "EURUSD": {
+                        "spread_pips": 1.4,
+                        "sessions": {"asia": 1.9, "london": 1.2, "new_york": 1.5, "off_hours": 2.1},
+                        "swap_long_usd": 12.5,
+                        "swap_short_usd": -9.25
+                    }
+                }
+            }
+        }
+    }"#;
+
+    fn series(n: usize, seed: u64) -> Vec<Candle> {
+        let mut x = seed;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 2_000) as f64 / 1_000.0 - 1.0
+        };
+        let mut price = 1.1;
+        (0..n)
+            .map(|i| {
+                let open = price;
+                price += next() * 0.002;
+                let close = price;
+                Candle {
+                    ts: i as i64 * 3_600,
+                    open,
+                    high: open.max(close) + (next().abs() * 0.0008),
+                    low: open.min(close) - (next().abs() * 0.0008),
+                    close,
+                }
+            })
+            .collect()
+    }
+
+    fn test_app(profile: SimConfig) -> App {
+        let cfg = Config {
+            data_dir: String::new(),
+            port: 0,
+            tf: Timeframe::H1,
+            pairs: vec!["EURUSD".into()],
+            token: "a".repeat(32),
+            anthropic_key: None,
+            ollama_url: None,
+            ollama_model: String::new(),
+            update_repo: "o/r".into(),
+            app_version: "0.1.0".into(),
+            profile,
+        };
+        App::with_store(cfg, Store::memory().unwrap()).unwrap()
+    }
 
     #[test]
     fn civil_dates_match_known_days() {
@@ -451,5 +514,38 @@ mod tests {
         assert_eq!(civil_date(1_704_067_200), (2024, 1, 1));
         assert_eq!(civil_date(1_709_164_800), (2024, 2, 29));
         assert_eq!(civil_date(1_795_523_000), (2026, 11, 24));
+    }
+
+    #[test]
+    fn backtest_and_live_loop_share_fills_under_the_same_profile() {
+        let profile = parse_profiles_json(SAMPLE_PROFILES)
+            .unwrap()
+            .remove("broker_sample")
+            .unwrap();
+        let sim_cfg = SimConfig {
+            profile_name: "broker_sample".into(),
+            profile,
+        };
+        let candles = series(1500, 42);
+        let app = test_app(sim_cfg.clone());
+        app.pairs.lock().unwrap().insert(
+            "EURUSD".into(),
+            PairState {
+                driver: new_driver(),
+                last_ts: i64::MIN,
+                last_poll: 0,
+                feed_error: None,
+            },
+        );
+        app.feed("EURUSD", &candles, 0).unwrap();
+        let backtest_cfg = BacktestConfig {
+            sim: sim_cfg,
+            ..BacktestConfig::default()
+        };
+        let report = run("EURUSD", &candles, &backtest_cfg).unwrap();
+        let live = app.account.lock().unwrap();
+        assert!(live.positions.is_empty());
+        assert!(!report.trades.is_empty());
+        assert_eq!(live.trades, report.trades);
     }
 }

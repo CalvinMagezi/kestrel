@@ -5,6 +5,7 @@
 //! Intrabar rule: when a candle's range touches both the stop and the target, the stop is taken.
 //! A candle that opens beyond a level fills at the open, not the level.
 
+use crate::profile::{CostProfile, DEFAULT_PROFILE_NAME};
 use crate::risk::{AccountView, OpenPosition};
 use crate::types::{Candle, Dir, PairSpec, pair_spec};
 use serde::{Deserialize, Serialize};
@@ -19,43 +20,46 @@ const TRIPLE_SWAP: f64 = 3.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimConfig {
-    /// Fixed spread for every pair. `None` uses each pair's default spread.
-    pub spread_pips: Option<f64>,
-    pub slippage_pips: f64,
-    pub swap_enabled: bool,
+    /// Name of the cost profile, kept with the paper account.
+    #[serde(default = "default_profile_name")]
+    pub profile_name: String,
+    /// Spread, slippage and swap assumptions used by the broker and the risk check.
+    #[serde(default)]
+    pub profile: CostProfile,
+}
+
+fn default_profile_name() -> String {
+    DEFAULT_PROFILE_NAME.to_string()
 }
 
 impl Default for SimConfig {
     fn default() -> Self {
         Self {
-            spread_pips: None,
-            slippage_pips: 0.3,
-            swap_enabled: true,
+            profile_name: default_profile_name(),
+            profile: CostProfile::default(),
         }
     }
 }
 
 impl SimConfig {
     pub fn spread_for(&self, spec: &PairSpec) -> f64 {
-        self.spread_pips.unwrap_or(spec.default_spread_pips)
+        self.profile.spread_pips(spec)
     }
-}
 
-/// Illustrative swap in USD per standard lot per night (long, short). Real swaps vary by broker.
-fn swap_per_lot(pair: &str, dir: Dir) -> f64 {
-    let (long, short) = match pair {
-        "EURUSD" => (-6.5, 3.5),
-        "GBPUSD" => (-3.0, -1.0),
-        "USDJPY" => (8.0, -12.0),
-        "USDCHF" => (4.0, -8.0),
-        "AUDUSD" => (-2.0, -1.0),
-        "USDCAD" => (2.0, -5.0),
-        "NZDUSD" => (-1.5, -2.0),
-        _ => (-1.0, -1.0),
-    };
-    match dir {
-        Dir::Bull => long,
-        Dir::Bear => short,
+    pub fn spread_for_at(&self, spec: &PairSpec, ts: i64) -> f64 {
+        self.profile.spread_pips_at(spec, ts)
+    }
+
+    pub fn slippage_pips(&self) -> f64 {
+        self.profile.slippage_pips
+    }
+
+    pub fn swap_enabled(&self) -> bool {
+        self.profile.swap_enabled
+    }
+
+    pub fn swap_per_lot(&self, pair: &str, dir: Dir) -> f64 {
+        self.profile.swap_per_lot(pair, dir)
     }
 }
 
@@ -153,7 +157,8 @@ impl Sim {
 
     /// Opens a position at the mid price `mid`, paying spread and slippage against the entry.
     pub fn open(&mut self, spec: &PairSpec, p: OpenOrder<'_>) -> u64 {
-        let cost = (self.cfg.spread_for(spec) / 2.0 + self.cfg.slippage_pips) * spec.pip;
+        let spread = self.cfg.spread_for_at(spec, p.ts);
+        let cost = (spread / 2.0 + self.cfg.slippage_pips()) * spec.pip;
         let entry = p.mid + p.dir.sign() * cost;
         let risk_quote = (entry - p.stop).abs() * p.units;
         let id = self.next_id;
@@ -179,7 +184,7 @@ impl Sim {
     /// Advances one candle of `spec`: swap, then stop and target checks.
     pub fn on_candle(&mut self, spec: &PairSpec, c: &Candle) {
         self.roll_account_day(c.ts);
-        if self.cfg.swap_enabled {
+        if self.cfg.swap_enabled() {
             self.apply_swap(spec, c.ts);
         }
         let mut exits = Vec::new();
@@ -205,7 +210,7 @@ impl Sim {
             return false;
         };
         let pos = self.positions.remove(i);
-        let cost = self.cfg.spread_for(spec) / 2.0 * spec.pip;
+        let cost = self.cfg.spread_for_at(spec, ts) / 2.0 * spec.pip;
         self.close(
             spec,
             pos.clone(),
@@ -217,8 +222,8 @@ impl Sim {
     }
 
     fn check_exit(&self, spec: &PairSpec, pos: &Position, c: &Candle) -> Option<(f64, ExitReason)> {
-        let half = self.cfg.spread_for(spec) / 2.0 * spec.pip;
-        let stop_cost = half + self.cfg.slippage_pips * spec.pip;
+        let half = self.cfg.spread_for_at(spec, c.ts) / 2.0 * spec.pip;
+        let stop_cost = half + self.cfg.slippage_pips() * spec.pip;
         let s = pos.dir.sign();
         let beyond = |level: f64, price: f64| (price - level) * s;
         // Positive means price is on the profit side of `level`.
@@ -291,7 +296,8 @@ impl Sim {
                 } else {
                     1.0
                 };
-                let amount = pos.units / STANDARD_LOT * swap_per_lot(spec.name, pos.dir) * mult;
+                let amount =
+                    pos.units / STANDARD_LOT * self.cfg.swap_per_lot(spec.name, pos.dir) * mult;
                 pos.swap_usd += amount;
                 self.equity += amount;
             }
@@ -386,12 +392,23 @@ mod tests {
         }
     }
 
-    fn no_cost() -> SimConfig {
-        SimConfig {
-            spread_pips: Some(0.0),
-            slippage_pips: 0.0,
-            swap_enabled: false,
+    fn config_with(spread_pips: f64, slippage_pips: f64, swap_enabled: bool) -> SimConfig {
+        let mut profile = CostProfile {
+            slippage_pips,
+            swap_enabled,
+            ..CostProfile::default()
+        };
+        for cost in profile.pairs.values_mut() {
+            cost.spread_pips = spread_pips;
         }
+        SimConfig {
+            profile_name: "test".into(),
+            profile,
+        }
+    }
+
+    fn no_cost() -> SimConfig {
+        config_with(0.0, 0.0, false)
     }
 
     fn long(sim: &mut Sim, ts: i64) {
@@ -438,11 +455,7 @@ mod tests {
 
     #[test]
     fn spread_and_slippage_worsen_entry_and_stop_exit() {
-        let cfg = SimConfig {
-            spread_pips: Some(1.0),
-            slippage_pips: 0.3,
-            swap_enabled: false,
-        };
+        let cfg = config_with(1.0, 0.3, false);
         let mut sim = Sim::new(cfg, 10_000.0);
         long(&mut sim, 0);
         assert!((sim.positions[0].entry - 1.10008).abs() < 1e-9);
@@ -471,11 +484,7 @@ mod tests {
 
     #[test]
     fn wednesday_rollover_pays_triple_swap() {
-        let cfg = SimConfig {
-            spread_pips: Some(0.0),
-            slippage_pips: 0.0,
-            swap_enabled: true,
-        };
+        let cfg = config_with(0.0, 0.0, true);
         let mut sim = Sim::new(cfg, 10_000.0);
         // 2024-01-03 is a Wednesday. Open at 12:00 UTC, then see a candle after the 22:00 rollover.
         let wed_noon = 1_704_283_200;
@@ -490,11 +499,7 @@ mod tests {
 
     #[test]
     fn weekend_rollovers_are_skipped() {
-        let cfg = SimConfig {
-            spread_pips: Some(0.0),
-            slippage_pips: 0.0,
-            swap_enabled: true,
-        };
+        let cfg = config_with(0.0, 0.0, true);
         let mut sim = Sim::new(cfg, 10_000.0);
         // Friday 2024-01-05 23:00 UTC open (after rollover), next candle Monday 2024-01-08 00:00.
         let fri = 1_704_495_600;

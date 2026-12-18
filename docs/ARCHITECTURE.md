@@ -12,7 +12,7 @@ closed candles ──> fx-core detectors ──> strategy ──> risk engine �
 
 ## Rules the code keeps
 - **Causality.** A detector event exists only from the candle whose close makes it knowable. A test recomputes every prefix of several series and compares. See `docs/smc-definitions.md`.
-- **One engine.** The backtester and the live paper loop run the same `Driver`, so fills and risk limits are identical.
+- **One engine.** The backtester and the live paper loop run the same `Driver` and the same named cost profile, so fills and risk limits are identical.
 - **One account.** Every pair trades one shared paper account, so the exposure rule sees all positions.
 - **One timeline.** On each poll the strategy's market view is rebuilt by replaying the stored window, then only newly closed candles can trade. Stored detector indexes would go stale as the window slides.
 - **Atomic saves.** Pair state and the account are written in one transaction while the locks that guard them are held.

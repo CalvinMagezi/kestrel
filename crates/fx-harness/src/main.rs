@@ -3,15 +3,19 @@
 mod api;
 mod app;
 mod chat;
+mod profiles;
 mod update;
 mod web;
 
 use anyhow::{Context, Result};
 use app::{App, Config};
 use fx_core::Timeframe;
+use fx_core::profile::DEFAULT_PROFILE_NAME;
+use fx_core::sim::SimConfig;
 use fx_feed::csv_import::import_csv;
 use std::fs::File;
 use std::io::BufReader;
+use std::path::Path;
 use std::sync::Arc;
 
 const DEFAULT_DATA_DIR: &str = "./fx-data";
@@ -91,6 +95,25 @@ fn supported_pairs(list: &str) -> Result<Vec<String>> {
     Ok(pairs)
 }
 
+fn load_profile(args: &[String]) -> Result<SimConfig> {
+    let name = arg(args, "--profile").unwrap_or_else(|| DEFAULT_PROFILE_NAME.into());
+    let from_file = match arg(args, "--profiles") {
+        Some(path) => profiles::load_profiles_file(Path::new(&path))?.remove(&name),
+        None => None,
+    };
+    if let Some(profile) = from_file {
+        return Ok(SimConfig {
+            profile_name: name,
+            profile,
+        });
+    }
+    anyhow::ensure!(
+        name == DEFAULT_PROFILE_NAME,
+        "profile {name} not found; pass --profiles <file> that defines it"
+    );
+    Ok(SimConfig::default())
+}
+
 fn config(args: &[String]) -> Result<Config> {
     let data_dir = arg(args, "--data-dir").unwrap_or_else(|| DEFAULT_DATA_DIR.into());
     std::fs::create_dir_all(&data_dir).with_context(|| format!("cannot create {data_dir}"))?;
@@ -106,6 +129,7 @@ fn config(args: &[String]) -> Result<Config> {
         ollama_model: arg(args, "--ollama-model").unwrap_or_else(|| DEFAULT_MODEL.into()),
         update_repo: arg(args, "--update-repo").unwrap_or_else(|| update::DEFAULT_REPO.into()),
         app_version: arg(args, "--app-version").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        profile: load_profile(args)?,
         data_dir,
     })
 }
