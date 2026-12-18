@@ -2,6 +2,10 @@
 
 Each release has a section here. The release pipeline publishes the section for the tag as the release notes, and the app shows it under "What's new" when an update is offered.
 
+## 0.1.2
+
+- Maintenance release that exercises the in-app update path from 0.1.1.
+
 ## 0.1.1
 
 - Website with screenshots, scroll animation and a live download link.
