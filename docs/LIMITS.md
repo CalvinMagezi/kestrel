@@ -8,9 +8,27 @@ Read this before trusting any number Kestrel shows.
 - A few hundred trades are needed before a small edge becomes visible. A forward test of a few weeks is a start, not proof.
 
 ## The data
-- Candles come from Yahoo's public chart endpoint. It is unofficial, has no service guarantee, can change or throttle without notice, and its terms are the user's responsibility. Kestrel caches what it downloads and keeps working from the cache.
-- The four-hour candle is built from hourly candles. A late final hourly bar is handled with a ten-minute grace window, not perfectly.
+- Automatic polling uses Yahoo's public chart endpoint. It is unofficial, has no service guarantee, can change or throttle without notice, and its terms are the user's responsibility. Kestrel caches downloads and can backtest stored candles, including imported history, without contacting Yahoo.
+- Yahoo's four-hour candles are built from hourly candles. A late final hourly bar is handled with a ten-minute grace window, not perfectly.
 - FX volume is not available and is not used.
+
+### Import candles from CSV
+
+```sh
+fxh import-csv EURUSD H1 candles.csv --data-dir ./fx-data
+```
+
+Use a supported pair and one of `M15`, `H1`, `H4`, or `D1`. The command uses the daemon's candle store in the chosen data directory, which defaults to `./fx-data`. It runs without starting the daemon or making network requests. An import replaces stored candles at matching timestamps for that pair and timeframe. Later Yahoo polls can also replace overlapping candles.
+
+Supply closed candles at the selected timeframe in a UTF-8 file with the exact header below and one unquoted, comma-separated row per candle. The primary timestamp format is integer Unix seconds. `time` is the candle's opening time in UTC, in calendar years 0001 through 9999. Use strictly ascending timestamps. A candle must have closed by the time the import starts, according to the system clock. Prices must be finite and positive, with `high >= low` and both `open` and `close` inside that range.
+
+```csv
+time,open,high,low,close
+1700002800,1.1000,1.1020,1.0990,1.1010
+1700006400,1.1010,1.1030,1.1000,1.1020
+```
+
+The first invalid line rejects the entire file and leaves existing candles intact. The command reports each gap between consecutive CSV rows whose timestamps are more than one timeframe apart, including market closures. It stores only the supplied rows.
 
 ## The journal
 - It is tamper-evident, not tamper-proof. Editing or deleting an entry in the middle breaks the chain. Deleting the newest entries cannot be detected unless the latest seal was noted elsewhere. Someone who controls the device can rebuild the whole chain from scratch.

@@ -86,9 +86,13 @@ fn new_account() -> Sim {
     Sim::new(SimConfig::default(), START_EQUITY)
 }
 
+pub fn open_store(data_dir: &str) -> Result<Store> {
+    Store::open(&format!("{data_dir}/fx.db"))
+}
+
 impl App {
     pub fn new(cfg: Config) -> Result<Self> {
-        let store = Store::open(&format!("{}/fx.db", cfg.data_dir))?;
+        let store = open_store(&cfg.data_dir)?;
         Self::with_store(cfg, store)
     }
 
