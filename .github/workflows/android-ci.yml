@@ -1,0 +1,41 @@
+name: Android CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'site/**', '*.md']
+  pull_request:
+    paths-ignore: ['docs/**', 'site/**', '*.md']
+permissions:
+  contents: read
+jobs:
+  android:
+    name: Build the Android debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target aarch64-linux-android
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r28c
+      - name: Android SDK pieces
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true; "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+      - name: Build the daemon for Android
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          tc="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export ANDROID_NDK_HOME="$NDK" PATH="$tc:$PATH"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tc/aarch64-linux-android28-clang"
+          export CC_aarch64_linux_android="$tc/aarch64-linux-android28-clang" AR_aarch64_linux_android="$tc/llvm-ar"
+          cargo build --release --target aarch64-linux-android -p fx-harness
+      - name: Build the debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug -Pfx.bin="$GITHUB_WORKSPACE/target/aarch64-linux-android/release/fxh" --no-daemon
