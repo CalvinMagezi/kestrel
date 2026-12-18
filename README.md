@@ -51,7 +51,7 @@ node scripts/ui-check.mjs http://127.0.0.1:8787 "$(cat fx-data/token)" ./shots
 
 ## Updates and releases
 
-The app checks this repository's releases twice a day, downloads a new version only after confirmation (on Wi-Fi by default), verifies its checksum, and hands it to Android's installer. See `docs/UPDATES.md`. Releases are built and signed by one automated workflow: `docs/RELEASING.md`.
+The app checks this repository's releases twice a day, downloads a new version only after confirmation (on Wi-Fi by default), verifies its checksum, and hands it to Android's installer. See `docs/UPDATES.md`, including [If Install does nothing](docs/UPDATES.md#if-install-does-nothing) for a Samsung installer issue. Releases are built and signed by one automated workflow: `docs/RELEASING.md`.
 
 ## Safety model
 

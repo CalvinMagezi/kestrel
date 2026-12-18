@@ -16,3 +16,11 @@ Kestrel updates itself from this repository's GitHub releases. There is no updat
 - Downloads are accepted only over HTTPS from GitHub's own hosts, after any redirects.
 - It does not protect against the repository owner's GitHub account or signing key being taken over. Treat the key as the crown jewel.
 - Install needs the Android setting "Install unknown apps" switched on for Kestrel. The app opens that screen when needed.
+
+## If Install does nothing
+
+On some Samsung phones, tapping Install hands the APK to Android's installer and Play Protect scans it, but its confirmation dialog can fail to appear, so nothing seems to happen. This was seen on a Galaxy A32 with Play Protect crashing, logged as "PlayProtectDialogsActivity started without readable params".
+
+Things to try first: reboot the phone and tap Install again, update Google Play services and the Play Store, or download `Kestrel-android.apk` from the GitHub release page and open it by hand. After a manual download, check the file against `SHA256SUMS` from the same release.
+
+Do not turn off Play Protect to work around this. The signing key is unchanged, so a hand install updates in place and keeps your data.
